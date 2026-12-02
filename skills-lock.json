@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "solid-principles": {
+      "commit": "162b86b81857c0acca9fdccfcf499120e9c6d85c",
+      "computedHash": "65b2b910ecd234b09c9c6b95616df5bb45e0a3f00c3124c796697e892e08cddb",
+      "skillPath": "plugins/core/skills/solid-principles/SKILL.md",
+      "source": "TheBushidoCollective/han",
+      "sourceType": "github"
+    },
+    "ui-ux-pro-max": {
+      "commit": "1edeab8d34078fe4d785c80889de447ed1c9fa86",
+      "computedHash": "c34c078103808d90d3c7971bb8a035af89b2a18a9add3be3e02ec58afe0886cf",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
