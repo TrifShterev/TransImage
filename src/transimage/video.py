@@ -1,9 +1,12 @@
+import base64
 import math
 import os
 import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
 
 from openrouter import OpenRouter
 from PIL import Image
@@ -27,6 +30,13 @@ _VIDEO_PROMPT = (
     "Animate the attached image, which is the first frame of the video, "
     "according to the user's request."
 )
+VideoMode = Literal["text", "image", "video"]
+
+_AUDIO_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".webm": "audio/webm",
+}
 
 
 def get_video_model() -> str:
@@ -57,8 +67,17 @@ def nearest_aspect_ratio(width: int, height: int) -> str:
     return min(ASPECT_RATIOS, key=distance)
 
 
-def build_video_prompt(request: str, description: str = "") -> str:
-    text = _VIDEO_PROMPT
+def build_video_prompt(
+    request: str,
+    description: str = "",
+    mode: VideoMode = "image",
+) -> str:
+    if mode == "text":
+        text = "Generate a video from the user's text request."
+    elif mode == "video":
+        text = "Transform the referenced video according to the user's request."
+    else:
+        text = _VIDEO_PROMPT
     if description:
         text += (
             f' Context: the cached description of the image is "{description}". '
@@ -66,6 +85,44 @@ def build_video_prompt(request: str, description: str = "") -> str:
         )
     text += f'\n\nVideo request: "{request}"'
     return text
+
+
+def validate_video_inputs(
+    mode: VideoMode,
+    image: Image.Image | None,
+    video_url: str | None,
+) -> None:
+    if mode == "image" and image is None:
+        raise ValueError("Open an image before generating an image-to-video clip.")
+    if mode == "video" and not video_url:
+        raise ValueError("Enter a publicly accessible HTTPS video link.")
+    if mode == "video" and image is not None:
+        raise ValueError("Video-to-video does not accept an image input.")
+    if mode != "video" and video_url is not None:
+        raise ValueError("This mode does not accept a video link.")
+    if mode == "text" and image is not None:
+        raise ValueError("Text-to-video does not accept image or video inputs.")
+    if video_url:
+        parsed = urlparse(video_url)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or any(character.isspace() for character in video_url)
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            raise ValueError("Enter a publicly accessible HTTPS video link.")
+
+
+def _encode_media(path: Path, content_type: str) -> str:
+    try:
+        payload = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Could not read media file {path.name}: {exc}") from exc
+    if not payload:
+        raise ValueError(f"The selected media file is empty: {path.name}")
+    encoded = base64.b64encode(payload).decode("ascii")
+    return f"data:{content_type};base64,{encoded}"
 
 
 def _download(client, job_id: str, on_status) -> Path:
@@ -96,7 +153,7 @@ def _download(client, job_id: str, on_status) -> Path:
 
 
 def generate_video(
-    image: Image.Image,
+    image: Image.Image | None,
     api_key: str,
     request: str,
     duration: int,
@@ -105,30 +162,73 @@ def generate_video(
     on_status=None,
     sleep=time.sleep,
     clock=time.monotonic,
+    *,
+    mode: VideoMode | None = None,
+    video_url: str | None = None,
+    audio_path: Path | None = None,
 ) -> Path:
+    if mode is None:
+        mode = "image" if image is not None else "text"
+    validate_video_inputs(mode, image, video_url)
+    if not request.strip():
+        raise ValueError("A video request is required.")
+
     def report(status: str, elapsed: float) -> None:
         if on_status is not None:
             on_status(status, elapsed)
 
-    data_url = _encode_upload(image)
-    client = OpenRouter(api_key=api_key)
-    started = clock()
-    job = client.video_generation.generate(
-        model=model or get_video_model(),
-        prompt=build_video_prompt(request, description),
-        frame_images=[
+    frame_images = None
+    if mode == "image":
+        if image is None:
+            raise ValueError("Open an image before generating an image-to-video clip.")
+        frame_images = [
             {
                 "type": "image_url",
-                "image_url": {"url": data_url},
+                "image_url": {"url": _encode_upload(image)},
                 "frame_type": "first_frame",
             }
-        ],
-        duration=clamp_duration(duration),
-        aspect_ratio=nearest_aspect_ratio(*image.size),
-        resolution=get_video_resolution(),
-        timeout_ms=REQUEST_TIMEOUT_MS,
-        retries=None,
-    )
+        ]
+    input_references = []
+    if video_url is not None:
+        input_references.append(
+            {
+                "type": "video_url",
+                "video_url": {
+                    "url": video_url,
+                },
+            }
+        )
+    if audio_path is not None:
+        if not audio_path.is_file():
+            raise ValueError(f"The selected voice file does not exist: {audio_path}")
+        audio_type = _AUDIO_TYPES.get(audio_path.suffix.lower())
+        if audio_type is None:
+            raise ValueError("Voice files must be WAV, MP3, or WebM.")
+        input_references.append(
+            {
+                "type": "audio_url",
+                "audio_url": {
+                    "url": _encode_media(audio_path, audio_type),
+                },
+            }
+        )
+
+    client = OpenRouter(api_key=api_key)
+    started = clock()
+    generation_args = {
+        "model": model or get_video_model(),
+        "prompt": build_video_prompt(request, description, mode),
+        "frame_images": frame_images,
+        "input_references": input_references or None,
+        "duration": clamp_duration(duration),
+        "resolution": get_video_resolution(),
+        "timeout_ms": REQUEST_TIMEOUT_MS,
+        "retries": None,
+    }
+    if image is not None:
+        generation_args["aspect_ratio"] = nearest_aspect_ratio(*image.size)
+    report("submitting", clock() - started)
+    job = client.video_generation.generate(**generation_args)
     job_id = job.id
     report(job.status, clock() - started)
 
@@ -166,7 +266,7 @@ def generate_video(
 
 def generate_video_async(
     root,
-    image: Image.Image,
+    image: Image.Image | None,
     api_key: str,
     request: str,
     duration: int,
@@ -174,6 +274,10 @@ def generate_video_async(
     on_status,
     on_done,
     on_error,
+    *,
+    mode: VideoMode | None = None,
+    video_url: str | None = None,
+    audio_path: Path | None = None,
 ) -> None:
     def _status(status: str, elapsed: float) -> None:
         root.after(0, lambda: on_status(status, elapsed))
@@ -187,6 +291,9 @@ def generate_video_async(
                 duration,
                 description,
                 on_status=_status,
+                mode=mode,
+                video_url=video_url,
+                audio_path=audio_path,
             )
             root.after(0, lambda: on_done(result))
         except Exception as exc:

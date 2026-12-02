@@ -162,13 +162,14 @@ def test_generate_video_full_flow(monkeypatch) -> None:
         assert path.suffix == ".mp4"
         assert path.read_bytes() == b"abcdef"
         assert [s for s, _ in seen] == [
+            "submitting",
             "pending",
             "in_progress",
             "completed",
             "downloading",
         ]
         assert fake.closed == [True]
-        assert seen[1][1] == 5
+        assert seen[2][1] == 5
     finally:
         path.unlink(missing_ok=True)
 
@@ -194,6 +195,106 @@ def test_generate_video_request_contract(monkeypatch) -> None:
     for name in ("generate", "get_generation", "get_video_content"):
         assert fake.calls[name]["timeout_ms"] == REQUEST_TIMEOUT_MS
         assert fake.calls[name]["retries"] is None
+
+
+def test_generate_text_video_request_contract(monkeypatch) -> None:
+    fake = _install(monkeypatch, statuses=["completed"], chunks=[b"x"])
+    clock = _Clock()
+    path = generate_video(
+        None,
+        "key",
+        "a sunrise over the ocean",
+        5,
+        mode="text",
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    path.unlink(missing_ok=True)
+    kwargs = fake.calls["generate"]
+    assert "text request" in kwargs["prompt"]
+    assert kwargs["frame_images"] is None
+    assert kwargs["input_references"] is None
+    assert "aspect_ratio" not in kwargs
+
+
+def test_generate_video_to_video_includes_video_and_voice(monkeypatch, tmp_path) -> None:
+    fake = _install(monkeypatch, statuses=["completed"], chunks=[b"x"])
+    source_video_url = "https://media.example.test/source.mp4?token=sample"
+    voice = tmp_path / "voice.mp3"
+    voice.write_bytes(b"voice bytes")
+    clock = _Clock()
+
+    path = generate_video(
+        None,
+        "key",
+        "make the scene snowy",
+        5,
+        mode="video",
+        video_url=source_video_url,
+        audio_path=voice,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    path.unlink(missing_ok=True)
+
+    kwargs = fake.calls["generate"]
+    assert "referenced video" in kwargs["prompt"]
+    assert kwargs["frame_images"] is None
+    assert kwargs["input_references"] == [
+        {
+            "type": "video_url",
+            "video_url": {
+                "url": source_video_url,
+            },
+        },
+        {
+            "type": "audio_url",
+            "audio_url": {
+                "url": "data:audio/mpeg;base64,dm9pY2UgYnl0ZXM=",
+            },
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "suffix, content_type",
+    [(".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".webm", "audio/webm")],
+)
+def test_generate_image_video_adds_optional_voice_reference(
+    monkeypatch, tmp_path, suffix, content_type
+) -> None:
+    fake = _install(monkeypatch, statuses=["completed"], chunks=[b"x"])
+    voice = tmp_path / f"voice{suffix}"
+    voice.write_bytes(b"wave bytes")
+    path = _run(audio_path=voice)
+    path.unlink(missing_ok=True)
+
+    kwargs = fake.calls["generate"]
+    assert kwargs["frame_images"][0]["frame_type"] == "first_frame"
+    assert kwargs["input_references"] == [
+        {
+            "type": "audio_url",
+            "audio_url": {
+                "url": f"data:{content_type};base64,d2F2ZSBieXRlcw==",
+            },
+        },
+    ]
+
+
+def test_video_input_validation_requires_selected_media() -> None:
+    with pytest.raises(ValueError, match="Open an image"):
+        video.validate_video_inputs("image", None, None)
+    with pytest.raises(ValueError, match="HTTPS video link"):
+        video.validate_video_inputs("video", None, None)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://media.example.test/source.mp4", "file:///source.mp4", "https://"],
+)
+def test_video_input_validation_requires_https_url(url) -> None:
+    with pytest.raises(ValueError, match="HTTPS video link"):
+        video.validate_video_inputs("video", None, url)
 
 
 def test_generate_video_respects_model_override(monkeypatch) -> None:
@@ -294,7 +395,9 @@ def _drain(root: _FakeRoot) -> None:
 def test_async_reports_status_and_success(monkeypatch) -> None:
     result_path = Path("video.mp4")
 
-    def fake_generate(image, api_key, request, duration, description, on_status):
+    def fake_generate(
+        image, api_key, request, duration, description, on_status, **_kwargs
+    ):
         on_status("in_progress", 6)
         return result_path
 
@@ -337,3 +440,38 @@ def test_async_reports_error(monkeypatch) -> None:
     )
     _drain(root)
     assert errors == ["API failure"]
+
+
+def test_async_forwards_video_and_voice_inputs(monkeypatch, tmp_path) -> None:
+    source_url = "https://media.example.test/source.mp4"
+    voice = tmp_path / "voice.webm"
+    voice.write_bytes(b"voice")
+    captured = {}
+
+    def fake_generate(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return Path("video.mp4")
+
+    monkeypatch.setattr("transimage.video.generate_video", fake_generate)
+    root = _FakeRoot()
+    generate_video_async(
+        root,
+        None,
+        "key",
+        "transform it",
+        5,
+        "",
+        lambda _s, _e: None,
+        lambda _path: None,
+        lambda _message: None,
+        mode="video",
+        video_url=source_url,
+        audio_path=voice,
+    )
+    _drain(root)
+
+    assert captured["args"][0] is None
+    assert captured["kwargs"]["mode"] == "video"
+    assert captured["kwargs"]["video_url"] == source_url
+    assert captured["kwargs"]["audio_path"] == voice

@@ -33,10 +33,13 @@ from transimage.video import (
     DEFAULT_DURATION,
     MAX_DURATION,
     MIN_DURATION,
+    VideoMode,
     clamp_duration,
     generate_video_async,
+    validate_video_inputs,
 )
 from transimage.video_player import VideoPlayback
+from transimage.voice import VoiceRecorder
 
 _HEADER_BG = "#1b2029"
 _VIEWPORT_BG = "#111318"
@@ -64,7 +67,12 @@ _EXPORT_FILETYPES = (
     ("JPEG", "*.jpeg"),
 )
 _EXPORT_VIDEO_FILETYPES = (("MP4", "*.mp4"),)
+_AUDIO_FILETYPES = (
+    ("Voice files", "*.wav *.mp3 *.webm"),
+    ("All files", "*.*"),
+)
 _VIDEO_STATUS_LABELS = {
+    "submitting": "Submitting to OpenRouter",
     "pending": "Queued",
     "in_progress": "Rendering",
 }
@@ -246,7 +254,6 @@ class App:
             export_row,
             "Generate video",
             self._on_generate_video,
-            state=tk.DISABLED,
         )
         self.video_btn.pack(side=tk.LEFT, padx=2)
 
@@ -995,16 +1002,12 @@ class App:
         )
 
     def _on_generate_video(self) -> None:
-        if self.display_master is None:
-            return
-        description = self.last_description or ""
-
         panel = tk.Toplevel(self.root)
         panel.title("Generate video")
         panel.configure(bg=_HEADER_BG)
         panel.transient(self.root)
 
-        width, height = 640, 520
+        width, height = 720, 620
         parent_x = self.root.winfo_rootx() + max(
             0, (self.root.winfo_width() - width) // 2
         )
@@ -1014,22 +1017,67 @@ class App:
         panel.geometry(f"{width}x{height}+{parent_x}+{parent_y}")
 
         area = tk.Frame(panel, bg=_HEADER_BG)
-        area.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
+        area.pack(fill=tk.BOTH, expand=True, padx=18, pady=16)
         area.columnconfigure(0, weight=1)
-        area.rowconfigure(1, weight=1)
+        area.rowconfigure(0, weight=1)
 
+        notebook = ttk.Notebook(area)
+        notebook.grid(row=0, column=0, sticky="nsew")
+        notebook.enable_traversal()
+
+        text_tab = tk.Frame(notebook, bg=_HEADER_BG)
+        image_tab = tk.Frame(notebook, bg=_HEADER_BG)
+        video_tab = tk.Frame(notebook, bg=_HEADER_BG)
+        notebook.add(text_tab, text="Text to video")
+        notebook.add(image_tab, text="Image to video")
+        notebook.add(video_tab, text="Video to video")
+
+        def make_request_view(parent: tk.Misc, label: str) -> tk.Text:
+            tk.Label(
+                parent,
+                text=label,
+                bg=_HEADER_BG,
+                fg=_TEXT_PRIMARY,
+                font=self.menu_font,
+            ).pack(anchor="w", pady=(0, 6))
+            view = tk.Text(
+                parent,
+                height=7,
+                width=48,
+                wrap=tk.WORD,
+                font=self.menu_font,
+                bg=_SURFACE_BG,
+                fg=_TEXT_PRIMARY,
+                insertbackground=_TEXT_PRIMARY,
+                relief=tk.FLAT,
+                highlightthickness=1,
+                highlightbackground=_BORDER_COLOR,
+                highlightcolor=_ACCENT_BG,
+            )
+            view.pack(fill=tk.BOTH, expand=True)
+            return view
+
+        text_content = tk.Frame(text_tab, bg=_HEADER_BG)
+        text_content.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        text_prompt = make_request_view(
+            text_content, "Describe the video you want to generate"
+        )
+
+        image_content = tk.Frame(image_tab, bg=_HEADER_BG)
+        image_content.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
+        image_content.columnconfigure(0, weight=1)
+        image_content.rowconfigure(2, weight=1)
         tk.Label(
-            area,
-            text="Image description",
+            image_content,
+            text="Image description (optional)",
             bg=_HEADER_BG,
             fg=_TEXT_PRIMARY,
             font=self.menu_font,
         ).grid(row=0, column=0, sticky="w", pady=(0, 6))
-
         desc_view = scrolledtext.ScrolledText(
-            area,
-            height=6,
-            width=40,
+            image_content,
+            height=4,
+            width=48,
             wrap=tk.WORD,
             font=self.menu_font,
             bg=_SURFACE_BG,
@@ -1040,30 +1088,43 @@ class App:
             highlightcolor=_ACCENT_BG,
             state=tk.DISABLED,
         )
-        desc_view.grid(row=1, column=0, sticky="nsew")
+        desc_view.grid(row=1, column=0, sticky="ew", pady=(0, 12))
         desc_view.configure(state=tk.NORMAL)
         desc_view.insert(
-            "1.0", description or "No description generated (optional)."
+            "1.0",
+            self.last_description
+            or (
+                "Open an image to generate a video from it."
+                if self.display_master is None
+                else "No description generated (optional)."
+            ),
         )
         desc_view.configure(state=tk.DISABLED)
-
-        tk.Frame(area, bg=_BORDER_COLOR, height=1).grid(
-            row=2, column=0, sticky="ew", pady=14
+        image_request_area = tk.Frame(image_content, bg=_HEADER_BG)
+        image_request_area.grid(row=2, column=0, sticky="nsew")
+        image_prompt = make_request_view(
+            image_request_area, "Describe how to animate the current image"
         )
 
+        video_content = tk.Frame(video_tab, bg=_HEADER_BG)
+        video_content.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
+        video_content.columnconfigure(0, weight=1)
+        video_content.rowconfigure(2, weight=1)
+        video_url_var = tk.StringVar()
+        video_row = tk.Frame(video_content, bg=_HEADER_BG)
+        video_row.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        video_row.columnconfigure(0, weight=1)
         tk.Label(
-            area,
-            text="Describe the video you want",
+            video_row,
+            text="Public video link (HTTPS)",
             bg=_HEADER_BG,
             fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=3, column=0, sticky="w", pady=(0, 6))
-
-        request_view = tk.Text(
-            area,
-            height=3,
-            width=40,
-            wrap=tk.WORD,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        video_url_entry = tk.Entry(
+            video_row,
+            textvariable=video_url_var,
             font=self.menu_font,
             bg=_SURFACE_BG,
             fg=_TEXT_PRIMARY,
@@ -1073,10 +1134,201 @@ class App:
             highlightbackground=_BORDER_COLOR,
             highlightcolor=_ACCENT_BG,
         )
-        request_view.grid(row=4, column=0, sticky="ew")
+        video_url_entry.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        video_remove_button = self._toolbar_button(
+            video_row, "Remove video", lambda: video_url_var.set("")
+        )
+        video_remove_button.grid(row=1, column=1, sticky="e", padx=(8, 0))
+        tk.Label(
+            video_content,
+            text="Use a link the video model can access; local file paths are not reachable.",
+            bg=_HEADER_BG,
+            fg=_TEXT_SECONDARY,
+            font=self.menu_font,
+            anchor="w",
+        ).grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        video_request_area = tk.Frame(video_content, bg=_HEADER_BG)
+        video_request_area.grid(row=2, column=0, sticky="nsew")
+        video_prompt = make_request_view(
+            video_request_area, "Describe how to transform the referenced video"
+        )
+
+        audio_paths: dict[str, Path | None] = {"image": None, "video": None}
+        audio_status = {
+            "image": tk.StringVar(value="No voice audio selected (optional)"),
+            "video": tk.StringVar(value="No voice audio selected (optional)"),
+        }
+        recorders: dict[str, VoiceRecorder | None] = {"image": None, "video": None}
+        record_buttons: dict[str, tk.Button] = {}
+        play_buttons: dict[str, tk.Button] = {}
+        recorded_files: set[Path] = set()
+        media_action_buttons = [video_remove_button]
+
+        def choose_audio(mode: str) -> None:
+            if recorders[mode] is not None:
+                messagebox.showinfo(
+                    "Voice recording",
+                    "Stop the current recording before choosing a voice file.",
+                    parent=panel,
+                )
+                return
+            selected = filedialog.askopenfilename(
+                parent=panel,
+                title="Choose voice audio",
+                filetypes=_AUDIO_FILETYPES,
+            )
+            if selected:
+                audio_paths[mode] = Path(selected)
+                audio_status[mode].set(f"Selected: {Path(selected).name}")
+                play_buttons[mode].configure(state=tk.NORMAL)
+
+        def play_audio(mode: str) -> None:
+            path = audio_paths[mode]
+            if path is None:
+                return
+            try:
+                open_with_system_player(path)
+            except Exception as exc:
+                messagebox.showerror(
+                    "Voice recording",
+                    f"Could not play the selected voice audio.\n{exc}",
+                    parent=panel,
+                )
+
+        def remove_audio(mode: str) -> None:
+            if recorders[mode] is not None:
+                messagebox.showinfo(
+                    "Voice recording",
+                    "Stop the current recording before removing voice audio.",
+                    parent=panel,
+                )
+                return
+            path = audio_paths[mode]
+            if path is not None and path in recorded_files:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    messagebox.showerror(
+                        "Voice recording",
+                        f"Could not remove the recorded voice audio.\n{exc}",
+                        parent=panel,
+                    )
+                    return
+                recorded_files.discard(path)
+            audio_paths[mode] = None
+            audio_status[mode].set("No voice audio selected (optional)")
+            play_buttons[mode].configure(state=tk.DISABLED)
+
+        def toggle_recording(mode: str) -> None:
+            recorder = recorders[mode]
+            button = record_buttons[mode]
+            if recorder is None:
+                if any(active is not None for active in recorders.values()):
+                    messagebox.showinfo(
+                        "Voice recording",
+                        "Stop the other voice recording before starting a new one.",
+                        parent=panel,
+                    )
+                    return
+                recorder = VoiceRecorder()
+                try:
+                    recorder.start()
+                except Exception as exc:
+                    messagebox.showerror(
+                        "Voice recording",
+                        f"Could not start microphone recording.\n{exc}",
+                        parent=panel,
+                    )
+                    return
+                recorders[mode] = recorder
+                audio_paths[mode] = None
+                play_buttons[mode].configure(state=tk.DISABLED)
+                button.configure(text="Stop recording")
+                audio_status[mode].set("Recording voice…")
+                return
+            try:
+                path = recorder.stop()
+            except Exception as exc:
+                recorders[mode] = None
+                button.configure(text="Record voice")
+                audio_status[mode].set("No voice audio selected (optional)")
+                play_buttons[mode].configure(state=tk.DISABLED)
+                messagebox.showerror(
+                    "Voice recording",
+                    f"Could not finish microphone recording.\n{exc}",
+                    parent=panel,
+                )
+                return
+            recorders[mode] = None
+            recorded_files.add(path)
+            audio_paths[mode] = path
+            button.configure(text="Record voice")
+            audio_status[mode].set(f"Recorded: {path.name}")
+            play_buttons[mode].configure(state=tk.NORMAL)
+
+        def add_audio_controls(parent: tk.Misc, mode: str) -> None:
+            row = tk.Frame(parent, bg=_HEADER_BG)
+            row.grid(sticky="ew", pady=(12, 0))
+            tk.Label(
+                row,
+                textvariable=audio_status[mode],
+                bg=_HEADER_BG,
+                fg=_TEXT_SECONDARY,
+                font=self.menu_font,
+                anchor="w",
+            ).pack(anchor="w", fill=tk.X, pady=(0, 6))
+            actions = tk.Frame(row, bg=_HEADER_BG)
+            actions.pack(anchor="w", fill=tk.X)
+            choose_button = self._toolbar_button(
+                actions, "Choose voice file", lambda: choose_audio(mode)
+            )
+            choose_button.pack(side=tk.LEFT, padx=(0, 6))
+            media_action_buttons.append(choose_button)
+            button = self._toolbar_button(
+                actions, "Record voice", lambda: toggle_recording(mode)
+            )
+            button.pack(side=tk.LEFT, padx=(0, 6))
+            record_buttons[mode] = button
+            media_action_buttons.append(button)
+            play_button = self._toolbar_button(
+                actions, "Play voice", lambda: play_audio(mode), state=tk.DISABLED
+            )
+            play_button.pack(side=tk.LEFT, padx=(0, 6))
+            play_buttons[mode] = play_button
+            media_action_buttons.append(play_button)
+            remove_button = self._toolbar_button(
+                actions, "Remove voice", lambda: remove_audio(mode)
+            )
+            remove_button.pack(side=tk.LEFT)
+            media_action_buttons.append(remove_button)
+
+        image_audio_tab = tk.Frame(image_content, bg=_HEADER_BG)
+        image_audio_tab.grid(row=3, column=0, sticky="ew", pady=(4, 0))
+        add_audio_controls(image_audio_tab, "image")
+
+        video_audio_tab = tk.Frame(video_content, bg=_HEADER_BG)
+        video_audio_tab.grid(row=3, column=0, sticky="ew", pady=(4, 0))
+        add_audio_controls(video_audio_tab, "video")
+
+        def cleanup_recordings() -> list[str]:
+            errors = []
+            for mode, recorder in tuple(recorders.items()):
+                if recorder is not None:
+                    try:
+                        recorded_files.add(recorder.stop())
+                    except Exception as exc:
+                        errors.append(str(exc))
+                    recorders[mode] = None
+            for path in tuple(recorded_files):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    errors.append(f"Could not remove temporary voice file {path}: {exc}")
+            recorded_files.clear()
+            return errors
 
         button_bar = tk.Frame(area, bg=_HEADER_BG)
-        button_bar.grid(row=5, column=0, sticky="ew", pady=(16, 0))
+        button_bar.grid(row=1, column=0, sticky="ew", pady=(14, 0))
         status_label = tk.Label(
             button_bar,
             text="",
@@ -1088,7 +1340,8 @@ class App:
         generate_btn = self._accent_button(button_bar, "Generate")
         generate_btn.pack(side=tk.RIGHT)
         self._finalize_dialog(panel, width, height)
-        request_view.focus_set()
+        text_prompt.focus_set()
+        submission_active = False
 
         def panel_alive() -> bool:
             try:
@@ -1096,7 +1349,28 @@ class App:
             except tk.TclError:
                 return False
 
+        def set_media_controls_enabled(enabled: bool) -> None:
+            for button in media_action_buttons:
+                button.configure(state=tk.NORMAL if enabled else tk.DISABLED)
+            video_url_entry.configure(
+                state=tk.NORMAL if enabled else tk.DISABLED
+            )
+            for mode, button in play_buttons.items():
+                button.configure(
+                    state=(
+                        tk.NORMAL
+                        if enabled and audio_paths[mode] is not None
+                        else tk.DISABLED
+                    )
+                )
+
+        def set_video_tabs_enabled(enabled: bool) -> None:
+            state = "normal" if enabled else "disabled"
+            for tab in (text_tab, image_tab, video_tab):
+                notebook.tab(tab, state=state)
+
         def on_generate_click() -> None:
+            nonlocal submission_active
             api_key = os.environ.get("OPENROUTER_API_KEY")
             if not api_key:
                 messagebox.showerror(
@@ -1106,7 +1380,14 @@ class App:
                     parent=panel,
                 )
                 return
-            request = request_view.get("1.0", "end-1c").strip()
+            modes: tuple[VideoMode, ...] = ("text", "image", "video")
+            mode = modes[notebook.index("current")]
+            prompt_views = {
+                "text": text_prompt,
+                "image": image_prompt,
+                "video": video_prompt,
+            }
+            request = prompt_views[mode].get("1.0", "end-1c").strip()
             if not request:
                 messagebox.showerror(
                     "Generate video",
@@ -1114,41 +1395,87 @@ class App:
                     parent=panel,
                 )
                 return
-            if self._video_in_flight:
-                messagebox.showinfo(
+            image = self.display_master if mode == "image" else None
+            selected_video_url = (
+                video_url_var.get().strip() if mode == "video" else None
+            )
+            try:
+                validate_video_inputs(mode, image, selected_video_url)
+            except ValueError as exc:
+                messagebox.showerror("Generate video", str(exc), parent=panel)
+                return
+            if any(recorder is not None for recorder in recorders.values()):
+                messagebox.showerror(
                     "Generate video",
-                    "A video is already being generated.",
+                    "Stop the voice recording before generating the video.",
                     parent=panel,
                 )
                 return
-            image = self.display_master
-            if image is None:
+            if self._video_in_flight:
+                messagebox.showinfo(
+                    "Generation in progress",
+                    "A video generation request is still running. "
+                    "Wait for it to finish; no generated video is available yet.",
+                    parent=panel,
+                )
                 return
-            snapshot_desc = self.last_description or ""
+            snapshot_desc = (
+                (self.last_description or "") if mode == "image" else ""
+            )
             duration = clamp_duration(self.video_duration_var.get())
-            stem = self.source_path.stem if self.source_path is not None else "video"
+            audio_path = audio_paths[mode] if mode in audio_paths else None
+            stem = "video"
+            if mode == "image" and self.source_path is not None:
+                stem = self.source_path.stem
             self._video_in_flight = True
-            generate_btn.configure(text="Generating...", state=tk.DISABLED)
+            submission_active = True
+            set_video_tabs_enabled(False)
+            set_media_controls_enabled(False)
+            generate_btn.configure(text="Starting…", state=tk.DISABLED)
             status_label.configure(text="Starting…")
 
             def on_status(status: str, elapsed: float) -> None:
                 if panel_alive():
-                    status_label.configure(text=_format_status(status, elapsed))
+                    formatted_status = _format_status(status, elapsed)
+                    generate_btn.configure(text=formatted_status)
+                    status_label.configure(text=formatted_status)
 
             def on_done(path: Path) -> None:
+                nonlocal submission_active
+                submission_active = False
                 self._video_in_flight = False
                 if panel_alive():
+                    set_video_tabs_enabled(True)
+                    set_media_controls_enabled(True)
                     generate_btn.configure(text="Generate", state=tk.NORMAL)
                     status_label.configure(text="")
+                    cleanup_errors = []
+                else:
+                    cleanup_errors = cleanup_recordings()
+                if cleanup_errors:
+                    messagebox.showerror(
+                        "Voice recording",
+                        "\n".join(cleanup_errors),
+                        parent=panel if panel_alive() else self.root,
+                    )
                 self._open_video_player(path, stem)
 
             def on_error(error_msg: str) -> None:
+                nonlocal submission_active
+                submission_active = False
                 self._video_in_flight = False
                 parent: tk.Misc = self.root
                 if panel_alive():
+                    set_video_tabs_enabled(True)
+                    set_media_controls_enabled(True)
                     generate_btn.configure(text="Generate", state=tk.NORMAL)
                     status_label.configure(text="")
                     parent = panel
+                    cleanup_errors = []
+                else:
+                    cleanup_errors = cleanup_recordings()
+                if cleanup_errors:
+                    error_msg += "\n\n" + "\n".join(cleanup_errors)
                 messagebox.showerror("Error", error_msg, parent=parent)
 
             generate_video_async(
@@ -1161,9 +1488,26 @@ class App:
                 on_status,
                 on_done,
                 on_error,
+                mode=mode,
+                video_url=selected_video_url,
+                audio_path=audio_path,
             )
 
         generate_btn.configure(command=on_generate_click)
+
+        def close_panel() -> None:
+            if not submission_active:
+                cleanup_errors = cleanup_recordings()
+                if cleanup_errors:
+                    messagebox.showerror(
+                        "Voice recording",
+                        "\n".join(cleanup_errors),
+                        parent=panel,
+                    )
+            panel.destroy()
+
+        panel.protocol("WM_DELETE_WINDOW", close_panel)
+        panel.bind("<Escape>", lambda _event: close_panel())
 
     def _open_video_player(self, path: Path, stem: str) -> None:
         player = tk.Toplevel(self.root)
