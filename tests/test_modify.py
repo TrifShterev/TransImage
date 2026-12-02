@@ -116,6 +116,40 @@ def test_modify_image_sends_request_contract(monkeypatch) -> None:
     assert kwargs["retries"] is None
 
 
+def test_modify_image_sends_all_reference_images(monkeypatch) -> None:
+    captured = _install_fake_client(
+        monkeypatch,
+        SimpleNamespace(data=[SimpleNamespace(b64_json=_png_b64(size=(8, 8)))]),
+    )
+    images = (
+        Image.new("RGB", (8, 8), color="red"),
+        Image.new("RGB", (12, 16), color="blue"),
+    )
+
+    modify_image(images, "key", "combine the references")
+
+    kwargs = captured["kwargs"]
+    assert kwargs["model"] == DEFAULT_MODEL
+    references = kwargs["input_references"]
+    assert len(references) == 2
+    decoded_sizes = []
+    decoded_pixels = []
+    for reference in references:
+        payload = base64.b64decode(
+            reference["image_url"]["url"].partition(",")[2]
+        )
+        with Image.open(BytesIO(payload)) as decoded:
+            decoded_sizes.append(decoded.size)
+            decoded_pixels.append(decoded.getpixel((0, 0)))
+    assert decoded_sizes == [(8, 8), (12, 16)]
+    assert decoded_pixels == [(255, 0, 0), (0, 0, 255)]
+
+
+def test_modify_image_rejects_empty_reference_list() -> None:
+    with pytest.raises(ValueError, match="At least one image"):
+        modify_image([], "key", "make it brighter")
+
+
 def test_modify_image_respects_model_override(monkeypatch) -> None:
     captured = _install_fake_client(
         monkeypatch,

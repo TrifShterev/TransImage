@@ -1,5 +1,6 @@
 import atexit
 import os
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import datetime
@@ -37,11 +38,15 @@ from transimage.video import (
 )
 from transimage.video_player import VideoPlayback
 
-_HEADER_BG = "#2b2b2b"
-_VIEWPORT_BG = "#111111"
-_ACCENT_BG = "#2d7ff9"
-_ACCENT_ACTIVE_BG = "#1f6fe0"
-_HEADER_HEIGHT = 44
+_HEADER_BG = "#1b2029"
+_VIEWPORT_BG = "#111318"
+_SURFACE_BG = "#23272f"
+_SURFACE_HOVER_BG = "#343b47"
+_TEXT_PRIMARY = "#f3f4f6"
+_TEXT_SECONDARY = "#aeb8c6"
+_BORDER_COLOR = "#39414d"
+_ACCENT_BG = "#3478e5"
+_ACCENT_ACTIVE_BG = "#2867cc"
 _MASTER_LIMIT = 4096
 _FILETYPES = (
     ("Image files", "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff"),
@@ -129,51 +134,79 @@ class App:
         family = choose_font_family(tkfont.families(self.root))
         if family is None:
             family = tkfont.nametofont("TkDefaultFont").actual("family")
-        self.wordmark_font = (family, 16, "bold")
+        self.wordmark_font = (family, 17, "bold")
         self.menu_font = (family, 12)
+        self.open_shortcut = (
+            "Cmd+O" if sys.platform == "darwin" else "Ctrl+O"
+        )
 
-        header = tk.Frame(self.root, height=_HEADER_HEIGHT, bg=_HEADER_BG)
+        header = tk.Frame(self.root, bg=_HEADER_BG)
         header.pack(side=tk.TOP, fill=tk.X)
-        header.pack_propagate(False)
+
+        topbar = tk.Frame(header, bg=_HEADER_BG)
+        topbar.pack(side=tk.TOP, fill=tk.X, padx=16, pady=(8, 4))
 
         wordmark = tk.Label(
-            header,
+            topbar,
             text="TransImage",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.wordmark_font,
         )
-        wordmark.place(x=16, rely=0.5, anchor=tk.W)
+        wordmark.pack(side=tk.LEFT)
+
+        open_button = self._toolbar_button(
+            topbar,
+            f"Open image  {self.open_shortcut}",
+            self.open_image,
+            primary=True,
+        )
+        open_button.pack(side=tk.RIGHT)
 
         toolbar = tk.Frame(header, bg=_HEADER_BG)
-        toolbar.place(x=140, rely=0.5, anchor=tk.W)
+        toolbar.pack(side=tk.TOP, fill=tk.X, padx=12, pady=(0, 8))
 
-        self.generate_btn = tk.Button(
-            toolbar,
-            text="Generate Description",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
+        action_row = tk.Frame(toolbar, bg=_HEADER_BG)
+        action_row.pack(side=tk.TOP, fill=tk.X)
+
+        export_row = tk.Frame(toolbar, bg=_HEADER_BG)
+        export_row.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
+
+        self.generate_btn = self._toolbar_button(
+            action_row,
+            "Generate description",
+            self._on_generate_description,
             state=tk.DISABLED,
-            command=self._on_generate_description,
         )
-        self.generate_btn.pack(side=tk.LEFT)
+        self.generate_btn.pack(side=tk.LEFT, padx=(0, 2))
 
         self.language_var = tk.StringVar(value=DEFAULT_LANGUAGE)
         language_btn = tk.Menubutton(
-            toolbar,
+            action_row,
             textvariable=self.language_var,
-            bg="#3c3c3c", fg="#ffffff",
-            activebackground="#4a4a4a", activeforeground="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            activebackground=_SURFACE_HOVER_BG,
+            activeforeground=_TEXT_PRIMARY,
+            disabledforeground=_TEXT_SECONDARY,
             font=self.menu_font,
             relief=tk.FLAT, borderwidth=0,
-            highlightthickness=0,
-            padx=8, pady=4,
+            highlightthickness=1,
+            highlightbackground=_HEADER_BG,
+            highlightcolor=_ACCENT_BG,
+            padx=10, pady=5,
             indicatoron=True,
+            cursor="hand2",
         )
-        language_menu = tk.Menu(language_btn, tearoff=False, font=self.menu_font)
+        language_menu = tk.Menu(
+            language_btn,
+            tearoff=False,
+            font=self.menu_font,
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            activebackground=_ACCENT_BG,
+            activeforeground=_TEXT_PRIMARY,
+        )
         for code, (_english, native) in LANGUAGES.items():
             language_menu.add_radiobutton(
                 label=f"{code} — {native}",
@@ -181,96 +214,68 @@ class App:
                 variable=self.language_var,
             )
         language_btn.configure(menu=language_menu)
-        language_btn.pack(side=tk.LEFT, padx=(0, 16))
+        language_btn.pack(side=tk.LEFT, padx=(2, 8))
 
-        self.detect_btn = tk.Button(
-            toolbar,
-            text="Object Detection",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
+        self.detect_btn = self._toolbar_button(
+            action_row,
+            "Object detection",
+            self._on_object_detection,
             state=tk.DISABLED,
-            command=self._on_object_detection,
         )
-        self.detect_btn.pack(side=tk.LEFT)
+        self.detect_btn.pack(side=tk.LEFT, padx=2)
 
-        self.modify_btn = tk.Button(
-            toolbar,
-            text="Modify image",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
+        self.modify_btn = self._toolbar_button(
+            action_row,
+            "Modify images",
+            self._on_modify_image,
             state=tk.DISABLED,
-            command=self._on_modify_image,
         )
-        self.modify_btn.pack(side=tk.LEFT)
+        self.modify_btn.pack(side=tk.LEFT, padx=2)
 
-        self.export_btn = tk.Button(
-            toolbar,
-            text="Export image",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
+        self.export_btn = self._toolbar_button(
+            export_row,
+            "Export image",
+            self._on_export_image,
             state=tk.DISABLED,
-            command=self._on_export_image,
         )
-        self.export_btn.pack(side=tk.LEFT)
+        self.export_btn.pack(side=tk.LEFT, padx=(0, 2))
         self.export_type_var = tk.StringVar(value=DEFAULT_EXPORT_FORMAT)
         self.video_export_type_var = tk.StringVar(value=DEFAULT_VIDEO_EXPORT_FORMAT)
 
-        self.video_btn = tk.Button(
-            toolbar,
-            text="Generate video",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
+        self.video_btn = self._toolbar_button(
+            export_row,
+            "Generate video",
+            self._on_generate_video,
             state=tk.DISABLED,
-            command=self._on_generate_video,
         )
-        self.video_btn.pack(side=tk.LEFT)
+        self.video_btn.pack(side=tk.LEFT, padx=2)
 
         tk.Label(
-            toolbar,
-            text="Duration in seconds",
+            export_row,
+            text="Duration",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_SECONDARY,
             font=self.menu_font,
-        ).pack(side=tk.LEFT, padx=(4, 6))
+        ).pack(side=tk.LEFT, padx=(10, 6))
         self.video_duration_var = tk.StringVar(value=str(DEFAULT_DURATION))
         tk.Spinbox(
-            toolbar,
+            export_row,
             from_=MIN_DURATION,
             to=MAX_DURATION,
             width=3,
             textvariable=self.video_duration_var,
             state="readonly",
-            readonlybackground="#3c3c3c",
-            bg="#3c3c3c", fg="#ffffff",
-            buttonbackground="#3c3c3c",
+            readonlybackground=_SURFACE_BG,
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            buttonbackground=_SURFACE_BG,
             font=self.menu_font,
             relief=tk.FLAT, borderwidth=0,
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=_HEADER_BG,
+            highlightcolor=_ACCENT_BG,
+            buttoncursor="hand2",
         ).pack(side=tk.LEFT)
-
-        open_button = tk.Button(
-            header,
-            text="Open Image...",
-            bg=_HEADER_BG, fg="#ffffff",
-            activebackground="#3c3c3c", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=12, pady=4,
-            command=self.open_image,
-        )
-        open_button.place(relx=1.0, x=-8, rely=0.5, anchor=tk.E)
 
         self.viewport = tk.Canvas(
             self.root,
@@ -352,16 +357,53 @@ class App:
             state=tk.NORMAL if (has_image and has_desc) else tk.DISABLED
         )
 
+    def _toolbar_button(
+        self,
+        parent: tk.Misc,
+        text: str,
+        command,
+        state: str = tk.NORMAL,
+        primary: bool = False,
+    ) -> tk.Button:
+        background = _ACCENT_BG if primary else _SURFACE_BG
+        active_background = (
+            _ACCENT_ACTIVE_BG if primary else _SURFACE_HOVER_BG
+        )
+        return tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=background,
+            fg=_TEXT_PRIMARY,
+            activebackground=active_background,
+            activeforeground=_TEXT_PRIMARY,
+            disabledforeground=_TEXT_SECONDARY,
+            font=self.menu_font,
+            relief=tk.FLAT,
+            borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=_HEADER_BG,
+            highlightcolor=_ACCENT_BG,
+            padx=14 if primary else 10,
+            pady=6,
+            cursor="hand2",
+            state=state,
+        )
+
     def _accent_button(self, parent: tk.Misc, text: str) -> tk.Button:
         return tk.Button(
             parent,
             text=text,
-            bg=_ACCENT_BG, fg="#ffffff",
-            activebackground=_ACCENT_ACTIVE_BG, activeforeground="#ffffff",
-            disabledforeground="#c7d6f5",
+            bg=_ACCENT_BG,
+            fg=_TEXT_PRIMARY,
+            activebackground=_ACCENT_ACTIVE_BG,
+            activeforeground=_TEXT_PRIMARY,
+            disabledforeground="#d2def2",
             font=(self.menu_font[0], self.menu_font[1], "bold"),
             relief=tk.FLAT, borderwidth=0,
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=_ACCENT_BG,
+            highlightcolor=_TEXT_PRIMARY,
             padx=22, pady=7,
             cursor="hand2",
         )
@@ -381,7 +423,7 @@ class App:
         description = self.last_description or ""
 
         panel = tk.Toplevel(self.root)
-        panel.title("Object Detection")
+        panel.title("Object detection")
         panel.configure(bg=_HEADER_BG)
         panel.transient(self.root)
 
@@ -395,17 +437,17 @@ class App:
         panel.geometry(f"{width}x{height}+{parent_x}+{parent_y}")
 
         area = tk.Frame(panel, bg=_HEADER_BG)
-        area.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        area.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         area.columnconfigure(0, weight=1)
         area.rowconfigure(1, weight=1)
 
         tk.Label(
             area,
-            text="Description (read-only):",
+            text="Image description",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
 
         desc_view = scrolledtext.ScrolledText(
             area,
@@ -413,9 +455,12 @@ class App:
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
             state=tk.DISABLED,
         )
         desc_view.grid(row=1, column=0, sticky="nsew")
@@ -423,17 +468,17 @@ class App:
         desc_view.insert("1.0", description)
         desc_view.configure(state=tk.DISABLED)
 
-        ttk.Separator(area, orient=tk.HORIZONTAL).grid(
-            row=2, column=0, sticky="ew", pady=10
+        tk.Frame(area, bg=_BORDER_COLOR, height=1).grid(
+            row=2, column=0, sticky="ew", pady=14
         )
 
         tk.Label(
             area,
-            text="Your question:",
+            text="What should I look for?",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=3, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=3, column=0, sticky="w", pady=(0, 6))
 
         question_view = tk.Text(
             area,
@@ -441,18 +486,22 @@ class App:
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
-            insertbackground="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            insertbackground=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
         )
         question_view.grid(row=4, column=0, sticky="ew")
 
         button_bar = tk.Frame(area, bg=_HEADER_BG)
-        button_bar.grid(row=5, column=0, sticky="ew", pady=(12, 0))
+        button_bar.grid(row=5, column=0, sticky="ew", pady=(16, 0))
         detect_btn = self._accent_button(button_bar, "Find object")
         detect_btn.pack(side=tk.RIGHT)
         self._finalize_dialog(panel, width, height)
+        question_view.focus_set()
 
         def panel_alive() -> bool:
             try:
@@ -473,7 +522,7 @@ class App:
             question = question_view.get("1.0", "end-1c").strip()
             if not question:
                 messagebox.showerror(
-                    "Object Detection",
+                    "Object detection",
                     "Please enter a question.",
                     parent=panel,
                 )
@@ -515,16 +564,24 @@ class App:
         detect_btn.configure(command=on_detect_click)
 
     def _on_modify_image(self) -> None:
-        if self.display_master is None:
+        initial_image = self.display_master
+        if initial_image is None:
             return
         description = self.last_description or ""
+        reference_images = [initial_image.copy()]
+        reference_names = [
+            self.source_path.name if self.source_path is not None else "Current image"
+        ]
+        thumbnail_photos: list[ImageTk.PhotoImage] = []
+        in_flight = [False]
 
         panel = tk.Toplevel(self.root)
-        panel.title("Modify image")
+        panel.title("Modify images")
         panel.configure(bg=_HEADER_BG)
         panel.transient(self.root)
+        panel.grab_set()
 
-        width, height = 640, 520
+        width, height = 720, 650
         parent_x = self.root.winfo_rootx() + max(
             0, (self.root.winfo_width() - width) // 2
         )
@@ -534,27 +591,30 @@ class App:
         panel.geometry(f"{width}x{height}+{parent_x}+{parent_y}")
 
         area = tk.Frame(panel, bg=_HEADER_BG)
-        area.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        area.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         area.columnconfigure(0, weight=1)
-        area.rowconfigure(1, weight=1)
+        area.rowconfigure(6, weight=1)
 
         tk.Label(
             area,
-            text="Description (read-only):",
+            text="Image description",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
 
         desc_view = scrolledtext.ScrolledText(
             area,
-            height=6,
+            height=3,
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
             state=tk.DISABLED,
         )
         desc_view.grid(row=1, column=0, sticky="nsew")
@@ -562,38 +622,223 @@ class App:
         desc_view.insert("1.0", description or "No description generated.")
         desc_view.configure(state=tk.DISABLED)
 
-        ttk.Separator(area, orient=tk.HORIZONTAL).grid(
-            row=2, column=0, sticky="ew", pady=10
+        reference_header = tk.Frame(area, bg=_HEADER_BG)
+        reference_header.grid(row=2, column=0, sticky="ew", pady=(16, 8))
+        tk.Label(
+            reference_header,
+            text="Reference images",
+            bg=_HEADER_BG,
+            fg=_TEXT_PRIMARY,
+            font=self.menu_font,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            reference_header,
+            text="The current image is included",
+            bg=_HEADER_BG,
+            fg=_TEXT_SECONDARY,
+            font=self.menu_font,
+        ).pack(side=tk.RIGHT)
+
+        reference_area = tk.Frame(area, bg=_HEADER_BG)
+        reference_area.grid(row=3, column=0, sticky="ew")
+        reference_area.columnconfigure(0, weight=1)
+        reference_canvas = tk.Canvas(
+            reference_area,
+            height=174,
+            bg=_HEADER_BG,
+            highlightthickness=0,
+            bd=0,
         )
+        reference_canvas.grid(row=0, column=0, sticky="ew")
+        reference_scrollbar = ttk.Scrollbar(
+            reference_area,
+            orient=tk.HORIZONTAL,
+            command=reference_canvas.xview,
+        )
+        reference_scrollbar.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        reference_canvas.configure(xscrollcommand=reference_scrollbar.set)
+        reference_row = tk.Frame(reference_canvas, bg=_HEADER_BG)
+        reference_canvas.create_window((0, 0), window=reference_row, anchor="nw")
+
+        def update_reference_scroll(_event: tk.Event | None = None) -> None:
+            reference_canvas.configure(
+                scrollregion=reference_canvas.bbox("all")
+            )
+            has_overflow = (
+                reference_row.winfo_reqwidth() > reference_canvas.winfo_width()
+            )
+            if has_overflow:
+                reference_scrollbar.grid()
+            else:
+                reference_scrollbar.grid_remove()
+
+        reference_row.bind("<Configure>", update_reference_scroll)
+        reference_canvas.bind("<Configure>", update_reference_scroll)
+
+        def add_reference_images() -> None:
+            if in_flight[0]:
+                return
+            selected = filedialog.askopenfilenames(
+                parent=panel,
+                title="Add reference images",
+                filetypes=_FILETYPES,
+            )
+            for value in selected:
+                path = Path(value)
+                try:
+                    image = make_display_master(load_image(path))
+                except Exception as exc:
+                    messagebox.showerror(
+                        "Add image",
+                        f"Could not open {path.name}.\n{exc}",
+                        parent=panel,
+                    )
+                    continue
+                reference_images.append(image)
+                reference_names.append(path.name)
+            refresh_reference_images()
+
+        def remove_reference(index: int) -> None:
+            if in_flight[0] or index == 0:
+                return
+            reference_images.pop(index)
+            reference_names.pop(index)
+            refresh_reference_images()
+
+        def refresh_reference_images() -> None:
+            for child in reference_row.winfo_children():
+                child.destroy()
+            thumbnail_photos.clear()
+
+            for index, (image, name) in enumerate(
+                zip(reference_images, reference_names)
+            ):
+                tile = tk.Frame(
+                    reference_row,
+                    bg=_SURFACE_BG,
+                    width=150,
+                    height=220,
+                    highlightthickness=1,
+                    highlightbackground=_BORDER_COLOR,
+                )
+                tile.pack(side=tk.LEFT, padx=(0, 8))
+                tile.pack_propagate(False)
+
+                if index > 0:
+                    remove_btn = self._toolbar_button(
+                        tile,
+                        "X Remove",
+                        lambda index=index: remove_reference(index),
+                        state=tk.DISABLED if in_flight[0] else tk.NORMAL,
+                    )
+                    remove_btn.configure(
+                        bg="#8f3434",
+                        activebackground="#aa3b3b",
+                        highlightbackground="#8f3434",
+                    )
+                    remove_btn.pack(
+                        side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4)
+                    )
+
+                thumbnail = image.copy()
+                thumbnail.thumbnail((126, 92), Image.Resampling.LANCZOS)
+                photo = ImageTk.PhotoImage(thumbnail.convert("RGBA"))
+                thumbnail_photos.append(photo)
+                tk.Label(
+                    tile,
+                    image=photo,
+                    bg=_VIEWPORT_BG,
+                    width=126,
+                    height=92,
+                ).pack(
+                    padx=10,
+                    pady=(4, 4) if index > 0 else (8, 4),
+                )
+
+                tk.Label(
+                    tile,
+                    text=name if len(name) <= 24 else f"{name[:21]}...",
+                    bg=_SURFACE_BG,
+                    fg=_TEXT_PRIMARY,
+                    font=self.menu_font,
+                    wraplength=130,
+                    height=2,
+                ).pack(fill=tk.X, padx=6)
+
+                if index == 0:
+                    tk.Label(
+                        tile,
+                        text="Current image",
+                        bg=_SURFACE_BG,
+                        fg=_TEXT_SECONDARY,
+                        font=self.menu_font,
+                    ).pack(side=tk.BOTTOM, pady=(0, 6))
+
+            add_tile = tk.Frame(
+                reference_row,
+                bg=_SURFACE_BG,
+                width=150,
+                height=220,
+                highlightthickness=1,
+                highlightbackground=_BORDER_COLOR,
+            )
+            add_tile.pack(side=tk.LEFT, padx=(0, 8))
+            add_tile.pack_propagate(False)
+            self._toolbar_button(
+                add_tile,
+                "Add image",
+                add_reference_images,
+                state=tk.DISABLED if in_flight[0] else tk.NORMAL,
+            ).pack(fill=tk.X, padx=10, pady=(78, 8))
+            tk.Label(
+                add_tile,
+                text="PNG, JPG, and more",
+                bg=_SURFACE_BG,
+                fg=_TEXT_SECONDARY,
+                font=self.menu_font,
+            ).pack()
+            panel.update_idletasks()
+            reference_canvas.configure(
+                scrollregion=reference_canvas.bbox("all")
+            )
+            update_reference_scroll()
+
+        tk.Frame(
+            area,
+            bg=_BORDER_COLOR,
+            height=1,
+        ).grid(row=4, column=0, sticky="ew", pady=(16, 14))
 
         tk.Label(
             area,
-            text="Modification request:",
+            text="What would you like to change?",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=3, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=5, column=0, sticky="w", pady=(0, 6))
 
         request_view = tk.Text(
             area,
-            height=3,
+            height=4,
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
-            insertbackground="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            insertbackground=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
         )
-        request_view.grid(row=4, column=0, sticky="ew")
-
+        request_view.grid(row=6, column=0, sticky="nsew")
         button_bar = tk.Frame(area, bg=_HEADER_BG)
-        button_bar.grid(row=5, column=0, sticky="ew", pady=(12, 0))
-        apply_btn = self._accent_button(button_bar, "Apply")
+        button_bar.grid(row=8, column=0, sticky="ew", pady=(14, 0))
+        apply_btn = self._accent_button(button_bar, "Apply changes")
         apply_btn.pack(side=tk.RIGHT)
         self._finalize_dialog(panel, width, height)
-
-        in_flight = [False]
+        refresh_reference_images()
+        request_view.focus_set()
 
         def panel_alive() -> bool:
             try:
@@ -616,36 +861,54 @@ class App:
             request = request_view.get("1.0", "end-1c").strip()
             if not request:
                 messagebox.showerror(
-                    "Modify Image",
+                    "Modify images",
                     "Please enter a modification request.",
                     parent=panel,
                 )
                 return
             image = self.display_master
+            if image is None:
+                return
+            request_images = tuple(reference_images)
             snapshot_desc = self.last_description or ""
             in_flight[0] = True
-            apply_btn.configure(text="Modifying...", state=tk.DISABLED)
+            apply_btn.configure(text="Working...", state=tk.DISABLED)
+            refresh_reference_images()
 
             def on_done(result) -> None:
                 in_flight[0] = False
-                if self.display_master is image:
+                updated_current_image = self.display_master is image
+                if updated_current_image:
                     self.source_image = result
                     self.display_master = make_display_master(result)
+                    reference_images[0] = self.display_master.copy()
+                    reference_names[0] = (
+                        self.source_path.name
+                        if self.source_path is not None
+                        else "Current image"
+                    )
                     self._detection_normalized = None
                     self._paint()
-                    request_view.delete("1.0", "end")
                 if panel_alive():
-                    apply_btn.configure(text="Apply", state=tk.NORMAL)
+                    if updated_current_image:
+                        request_view.delete("1.0", "end")
+                        refresh_reference_images()
+                    apply_btn.configure(
+                        text="Apply changes", state=tk.NORMAL
+                    )
 
             def on_error(error_msg: str) -> None:
                 in_flight[0] = False
                 if panel_alive():
-                    apply_btn.configure(text="Apply", state=tk.NORMAL)
+                    refresh_reference_images()
+                    apply_btn.configure(
+                        text="Apply changes", state=tk.NORMAL
+                    )
                     messagebox.showerror("Error", error_msg, parent=panel)
 
             modify_image_async(
                 self.root,
-                image,
+                request_images,
                 api_key,
                 request,
                 snapshot_desc,
@@ -751,17 +1014,17 @@ class App:
         panel.geometry(f"{width}x{height}+{parent_x}+{parent_y}")
 
         area = tk.Frame(panel, bg=_HEADER_BG)
-        area.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        area.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         area.columnconfigure(0, weight=1)
         area.rowconfigure(1, weight=1)
 
         tk.Label(
             area,
-            text="Description (read-only):",
+            text="Image description",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
 
         desc_view = scrolledtext.ScrolledText(
             area,
@@ -769,9 +1032,12 @@ class App:
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
             state=tk.DISABLED,
         )
         desc_view.grid(row=1, column=0, sticky="nsew")
@@ -781,17 +1047,17 @@ class App:
         )
         desc_view.configure(state=tk.DISABLED)
 
-        ttk.Separator(area, orient=tk.HORIZONTAL).grid(
-            row=2, column=0, sticky="ew", pady=10
+        tk.Frame(area, bg=_BORDER_COLOR, height=1).grid(
+            row=2, column=0, sticky="ew", pady=14
         )
 
         tk.Label(
             area,
-            text="Video request:",
+            text="Describe the video you want",
             bg=_HEADER_BG,
-            fg="#ffffff",
+            fg=_TEXT_PRIMARY,
             font=self.menu_font,
-        ).grid(row=3, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=3, column=0, sticky="w", pady=(0, 6))
 
         request_view = tk.Text(
             area,
@@ -799,26 +1065,30 @@ class App:
             width=40,
             wrap=tk.WORD,
             font=self.menu_font,
-            bg="#1e1e1e",
-            fg="#ffffff",
-            insertbackground="#ffffff",
+            bg=_SURFACE_BG,
+            fg=_TEXT_PRIMARY,
+            insertbackground=_TEXT_PRIMARY,
             relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=_BORDER_COLOR,
+            highlightcolor=_ACCENT_BG,
         )
         request_view.grid(row=4, column=0, sticky="ew")
 
         button_bar = tk.Frame(area, bg=_HEADER_BG)
-        button_bar.grid(row=5, column=0, sticky="ew", pady=(12, 0))
+        button_bar.grid(row=5, column=0, sticky="ew", pady=(16, 0))
         status_label = tk.Label(
             button_bar,
             text="",
             bg=_HEADER_BG,
-            fg="#a3a3a3",
+            fg=_TEXT_SECONDARY,
             font=self.menu_font,
         )
         status_label.pack(side=tk.LEFT)
         generate_btn = self._accent_button(button_bar, "Generate")
         generate_btn.pack(side=tk.RIGHT)
         self._finalize_dialog(panel, width, height)
+        request_view.focus_set()
 
         def panel_alive() -> bool:
             try:
@@ -898,7 +1168,7 @@ class App:
     def _open_video_player(self, path: Path, stem: str) -> None:
         player = tk.Toplevel(self.root)
         player.title("Video preview")
-        player.configure(bg="#000000")
+        player.configure(bg=_VIEWPORT_BG)
         player.transient(self.root)
 
         width, height = 800, 560
@@ -913,28 +1183,18 @@ class App:
 
         controls = tk.Frame(player, bg=_HEADER_BG)
         controls.pack(side=tk.BOTTOM, fill=tk.X)
-        canvas = tk.Canvas(player, bg="#000000", highlightthickness=0, bd=0)
+        canvas = tk.Canvas(
+            player, bg=_VIEWPORT_BG, highlightthickness=0, bd=0
+        )
         canvas.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        play_btn = tk.Button(
-            controls,
-            text="Pause",
-            bg="#3c3c3c", fg="#ffffff",
-            activebackground="#4a4a4a", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=14, pady=6,
-            width=7,
-        )
+        play_btn = self._toolbar_button(controls, "Pause", lambda: None)
+        play_btn.configure(width=7)
         play_btn.pack(side=tk.LEFT, padx=(10, 6), pady=8)
-        system_btn = tk.Button(
+        system_btn = self._toolbar_button(
             controls,
-            text="Open in system player",
-            bg="#3c3c3c", fg="#ffffff",
-            activebackground="#4a4a4a", activeforeground="#ffffff",
-            font=self.menu_font,
-            relief=tk.FLAT, borderwidth=0,
-            padx=14, pady=6,
+            "Open in system player",
+            lambda: None,
         )
         system_btn.pack(side=tk.LEFT, pady=8)
         export_btn = self._accent_button(controls, "Export video")
@@ -1058,12 +1318,52 @@ class App:
     def _draw_hint(self, width: int, height: int) -> None:
         self.viewport.delete("all")
         self._photo = None
+        center_x = width / 2
+        center_y = height / 2
+        self.viewport.create_rectangle(
+            center_x - 28,
+            center_y - 54,
+            center_x + 28,
+            center_y - 10,
+            outline=_BORDER_COLOR,
+            width=2,
+        )
+        self.viewport.create_oval(
+            center_x + 7,
+            center_y - 44,
+            center_x + 17,
+            center_y - 34,
+            outline=_TEXT_SECONDARY,
+            width=2,
+        )
+        self.viewport.create_line(
+            center_x - 20,
+            center_y - 18,
+            center_x - 4,
+            center_y - 34,
+            center_x + 8,
+            center_y - 22,
+            center_x + 17,
+            center_y - 29,
+            center_x + 22,
+            center_y - 24,
+            fill=_TEXT_SECONDARY,
+            width=2,
+        )
         self.viewport.create_text(
-            width / 2,
-            height / 2,
-            text="Open an image",
-            fill="#a3a3a3",
-            font=self.wordmark_font,
+            center_x,
+            center_y + 18,
+            text="Open an image to get started",
+            fill=_TEXT_PRIMARY,
+            font=(self.wordmark_font[0], 16, "bold"),
+            anchor=tk.CENTER,
+        )
+        self.viewport.create_text(
+            center_x,
+            center_y + 46,
+            text=f"Choose Open image or press {self.open_shortcut}",
+            fill=_TEXT_SECONDARY,
+            font=self.menu_font,
             anchor=tk.CENTER,
         )
 

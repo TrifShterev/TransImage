@@ -70,3 +70,6 @@ This model should be defined in .env and use `heygen/heygen-video-1` by default.
 - In the video pop-up, there must be a button "Export video" with the same "Save As..." logic as in the "Export image" button.
 - The default format must be MP4
 
+12. Lets upgrade the Image functionality - once the first image is added must have an option to add another image next to the first one.
+   - The buton "Modify image" must become "Modify images".
+   - The model used must be the sam as until now (`meta/muse-image`) no changes in .env file required as the model accepts multiple images.

@@ -1,6 +1,7 @@
 import base64
 import os
 import threading
+from collections.abc import Sequence
 from io import BytesIO
 
 from openrouter import OpenRouter
@@ -10,9 +11,10 @@ from transimage.request_limits import REQUEST_TIMEOUT_MS
 
 DEFAULT_MODEL = "meta/muse-image"
 _MAX_UPLOAD_SIDE = 2048
+ImageInput = Image.Image | Sequence[Image.Image]
 
 _EDIT_PROMPT = (
-    "Edit the attached image to satisfy the user's request. "
+    "Edit the attached image or images to satisfy the user's request. "
     "Return the edited image."
 )
 
@@ -36,6 +38,17 @@ def _encode_upload(image: Image.Image) -> str:
     return f"data:image/png;base64,{b64}"
 
 
+def _normalize_images(images: ImageInput) -> tuple[Image.Image, ...]:
+    if isinstance(images, Image.Image):
+        return (images,)
+    normalized = tuple(images)
+    if not normalized:
+        raise ValueError("At least one image is required.")
+    if not all(isinstance(image, Image.Image) for image in normalized):
+        raise TypeError("All references must be Pillow images.")
+    return normalized
+
+
 def _decode_b64_json(value: str) -> bytes:
     stripped = value.strip()
     if stripped.startswith("data:"):
@@ -47,13 +60,13 @@ def _decode_b64_json(value: str) -> bytes:
 
 
 def modify_image(
-    image: Image.Image,
+    image: ImageInput,
     api_key: str,
     request: str,
     description: str = "",
     model: str | None = None,
 ) -> Image.Image:
-    data_url = _encode_upload(image)
+    data_urls = [_encode_upload(item) for item in _normalize_images(image)]
 
     text = _EDIT_PROMPT
     if description:
@@ -69,7 +82,8 @@ def modify_image(
         model=resolved_model,
         prompt=text,
         input_references=[
-            {"type": "image_url", "image_url": {"url": data_url}},
+            {"type": "image_url", "image_url": {"url": data_url}}
+            for data_url in data_urls
         ],
         timeout_ms=REQUEST_TIMEOUT_MS,
         retries=None,
@@ -87,7 +101,7 @@ def modify_image(
 
 def modify_image_async(
     root,
-    image: Image.Image,
+    image: ImageInput,
     api_key: str,
     request: str,
     description: str,

@@ -34,6 +34,17 @@ Cross-platform image viewer written in Python using Tkinter and Pillow.
    uv run transimage
    ```
 
+### Build a Windows executable
+
+On Windows, build a standalone executable with:
+
+```powershell
+uv sync
+uv run pyinstaller --noconfirm --clean --onefile --windowed --name TransImage --paths src src\transimage\__main__.py
+```
+
+The executable is created at `dist\TransImage.exe`. The `.env` file and API key are not bundled; configure `OPENROUTER_API_KEY` separately to use AI features.
+
 ### Running Tests
 
 ```bash
@@ -43,6 +54,8 @@ uv run pytest
 ## Features
 - Open and display images across platforms (Windows, macOS, Linux)
 - Maintain aspect ratio and fit the image to the window
+- Modify an image using multiple reference images with the existing `meta/muse-image` model
+- Use a clearer toolbar, focused image dialogs, and keyboard-friendly open-image shortcut
 - Bindings for opening files (`Ctrl+O` on Windows/Linux, `Cmd+O` on macOS)
 
 ## Contributing
