@@ -73,3 +73,11 @@ This model should be defined in .env and use `heygen/heygen-video-1` by default.
 12. Lets upgrade the Image functionality - once the first image is added must have an option to add another image next to the first one.
    - The buton "Modify image" must become "Modify images".
    - The model used must be the sam as until now (`meta/muse-image`) no changes in .env file required as the model accepts multiple images.
+
+13. Next we need to improve the Generate video functionality so the the button must no longer be inactive while there is no open picture.
+ On click the pop-up window must show as it is now but must contain additional tabs:
+ - text to video 
+ - Image to video(the current finctionality) + voice record(optional)
+ - video to video - where the user must be able to add video and voice(optional) records 
+
+ The app must be able to record a voice directly or read from uploaded file(WAV, MP3 or WebM)
